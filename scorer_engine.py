@@ -109,7 +109,10 @@ def scan_all_scorers():
                     if kt in t_low or t_low in kt or any(w in kt for w in t_low.split() if len(w) >= 5):
                         matched.extend(plist)
                 if not matched:
-                    matched = top_list[:2] if top_list else [{"pid": f"{mid}_{is_home}", "name": f"Top-Stürmer ({t_full})", "goals": 3}]
+                    if sc in ("bl1", "bl2", "bl3", "dfb") and top_list:
+                        matched = top_list[:2]
+                    else:
+                        matched = [{"pid": f"{mid}_{is_home}", "name": f"Top-Stürmer ({t_full})", "goals": 4}]
                 matched.sort(key=lambda x: x["goals"], reverse=True)
                 for p in matched[:2]:
                     g_cnt = p["goals"]
