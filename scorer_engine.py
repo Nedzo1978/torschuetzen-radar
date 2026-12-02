@@ -1,5 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from datetime import datetime, timedelta
 import os
 from zoneinfo import ZoneInfo
 import requests
@@ -56,7 +56,6 @@ def _fetch_board(code):
     evs_out = []
     seen_local = set()
     now_de = datetime.now(ZoneInfo("Europe/Berlin"))
-    from datetime import timedelta
     days = (
         now_de.strftime("%Y%m%d"),
         (now_de + timedelta(days=1)).strftime("%Y%m%d"),
@@ -94,6 +93,24 @@ def _estimate_scorer_quote(score, pos_abbr, is_fav):
     base_prob = max(0.20, min(base_prob, 0.62))
     raw_q = 1.0 / (base_prob * 1.07)
     return max(1.55, min(round(raw_q, 2), 4.50))
+
+
+def _fetch_team_squad(lc, team_id):
+    if not team_id:
+        return []
+    try:
+        data = requests.get(f"{BASE_URL}/{lc}/teams/{team_id}/roster", timeout=6).json()
+        athletes = data.get("athletes", ())
+        entries = []
+        for ath in athletes:
+            if isinstance(ath, dict) and "items" in ath:
+                for sub in ath.get("items", ()):
+                    entries.append({"athlete": sub, "starter": False, "position": sub.get("position", {}), "stats": []})
+            elif isinstance(ath, dict):
+                entries.append({"athlete": ath, "starter": False, "position": ath.get("position", {}), "stats": []})
+        return entries
+    except Exception:
+        return []
 def _analyze_upcoming_event(ev):
     comp = next(iter(ev.get("competitions", ())), {})
     status_obj = ev.get("status", {}).get("type", {})
@@ -135,11 +152,14 @@ def _analyze_upcoming_event(ev):
     try:
         summ = requests.get(f"{BASE_URL}/{lc}/summary?event={ev['id']}", timeout=6).json()
     except Exception:
-        return []
+        summ = {}
 
     rosters = summ.get("rosters", ())
     if not rosters:
-        return []
+        rosters = (
+            {"roster": _fetch_team_squad(lc, ch.get("team", {}).get("id", ""))},
+            {"roster": _fetch_team_squad(lc, ca.get("team", {}).get("id", ""))},
+        )
 
     candidates = []
     for idx, team_roster in enumerate(rosters[:2]):
