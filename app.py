@@ -54,7 +54,7 @@ def send_telegram(msg):
     if TG_TOKEN and TG_CHAT_ID:
         try:
             requests.post(
-                f"https://telegram.org{TG_TOKEN}/sendMessage"
+                f"https://telegram.org{TG_TOKEN}/sendMessage",
                 json={"chat_id": TG_CHAT_ID, "text": msg, "parse_mode": "HTML"},
                 timeout=4,
             )
