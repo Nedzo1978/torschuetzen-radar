@@ -1,5 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta
+from datetime import datetime
 import os
 from zoneinfo import ZoneInfo
 import requests
@@ -54,32 +54,6 @@ def _num(v):
         return 0.0
 
 
-def _fetch_board(code):
-    evs_out = []
-    seen_local = set()
-    now_de = datetime.now(ZoneInfo("Europe/Berlin"))
-    urls = [f"{BASE_URL}/{code}/scoreboard"]
-    for d in range(1, 5):
-        d_str = (now_de + timedelta(days=d)).strftime("%Y%m%d")
-        urls.append(f"{BASE_URL}/{code}/scoreboard?dates={d_str}")
-    for u in urls:
-        try:
-            r = requests.get(u, headers=HEADERS, timeout=6)
-            if r.status_code != 200:
-                continue
-            data = r.json()
-            for ev in data.get("events", ()):
-                eid = ev.get("id")
-                if eid and eid not in seen_local:
-                    seen_local.add(eid)
-                    ev["_liga_code"] = code
-                    ev["_liga_name"] = LEAGUES.get(code) or ev.get("league", {}).get("name") or code
-                    evs_out.append(ev)
-        except Exception:
-            pass
-    return evs_out
-
-
 def _parse_stat_map(athlete_entry):
     out = {}
     for st_item in athlete_entry.get("stats", ()):
@@ -116,13 +90,10 @@ def _fetch_team_squad(lc, team_id):
         return entries
     except Exception:
         return []
-
-        return []
 def _analyze_upcoming_event(ev):
     comp = next(iter(ev.get("competitions", ())), {})
     status_obj = ev.get("status", {}).get("type", {})
-    state = status_obj.get("state", "")
-    if state != "pre":
+    if status_obj.get("state", "") != "pre":
         return []
 
     dt_raw = ev.get("date", "")
@@ -157,7 +128,7 @@ def _analyze_upcoming_event(ev):
         fav_home = ch.get("team", {}).get("abbreviation", "###") in det
 
     try:
-        summ = requests.get(f"{BASE_URL}/{lc}/summary?event={ev['id']}", timeout=6).json()
+        summ = requests.get(f"{BASE_URL}/{lc}/summary?event={ev['id']}", headers=HEADERS, timeout=6).json()
     except Exception:
         summ = {}
 
@@ -280,3 +251,34 @@ def scan_all_scorers():
     if not all_evs and errors:
         st.warning(f"API-Diagnose: {', '.join(errors[:3])}")
     return results, len(all_evs)
+
+
+def check_scorer_result(lc, eid, player_name):
+    try:
+        summ = requests.get(f"{BASE_URL}/{lc or 'all'}/summary?event={eid}", headers=HEADERS, timeout=6).json()
+    except Exception:
+        return "open", ""
+
+    comp = next(iter(summ.get("header", {}).get("competitions", ())), {})
+    st_obj = comp.get("status", {}).get("type", {})
+    state = st_obj.get("state", "")
+    cs = tuple(comp.get("competitors", ()))
+    score_txt = f"{cs[0].get('score', '0')}:{cs[-1].get('score', '0')}" if len(cs) >= 2 else ""
+
+    target = player_name.strip().lower()
+    last_name = target.split()[-1] if target else ""
+
+    for kev in summ.get("keyEvents", ()):
+        ktype = str(kev.get("type", {}).get("text", "")).lower()
+        ktext = str(kev.get("text", "")).lower()
+        if "goal" in ktype and "own" not in ktype:
+            if target in ktext or (len(last_name) >= 4 and last_name in ktext):
+                return "hit", score_txt
+            for part in kev.get("participants", ()):
+                aname = str(part.get("athlete", {}).get("displayName", "")).lower()
+                if target == aname or (len(last_name) >= 4 and last_name in aname):
+                    return "hit", score_txt
+
+    if state == "post":
+        return "miss", score_txt
+    return "open", score_txt
