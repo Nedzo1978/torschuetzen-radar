@@ -217,9 +217,13 @@ def scan_all_scorers():
     errors = []
 
     def _safe_board(code):
-        url = f"{BASE_URL}/{code}/scoreboard?limit=100"
+        url = f"{BASE_URL}/{code}/scoreboard"
         try:
             r = requests.get(url, headers=HEADERS, timeout=8)
+            if r.status_code == 202:
+                import time
+                time.sleep(0.8)
+                r = requests.get(url, headers=HEADERS, timeout=8)
             if r.status_code != 200:
                 errors.append(f"{code}:HTTP {r.status_code}")
                 return ()
