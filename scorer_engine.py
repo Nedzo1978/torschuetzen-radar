@@ -215,26 +215,41 @@ def _analyze_upcoming_event(ev):
 def scan_all_scorers():
     seen, all_evs = set(), []
     errors = []
+    now_de = datetime.now(ZoneInfo("Europe/Berlin"))
+    from datetime import timedelta
+    days = tuple((now_de + timedelta(days=d)).strftime("%Y%m%d") for d in range(4))
 
-    def _safe_board(code):
-        url = f"{BASE_URL}/{code}/scoreboard"
+    for d_str in days:
+        url = f"{BASE_URL}/all/scoreboard?dates={d_str}"
         try:
-            r = requests.get(url, headers=HEADERS, timeout=8)
-            if r.status_code == 202:
-                import time
-                time.sleep(0.8)
-                r = requests.get(url, headers=HEADERS, timeout=8)
+            r = requests.get(url, timeout=8)
             if r.status_code != 200:
-                errors.append(f"{code}:HTTP {r.status_code}")
-                return ()
-            evs = r.json().get("events", ())
-            for ev in evs:
-                ev["_liga_code"] = code
-                ev["_liga_name"] = LEAGUES.get(code) or ev.get("league", {}).get("name") or code
-            return evs
+                errors.append(f"{d_str}:HTTP {r.status_code}")
+                continue
+            for ev in r.json().get("events", ()):
+                nm = ev.get("name", "")
+                if any(x in nm for x in ("U17", "U18", "U19", "U20", "U21", "U23", "Women")):
+                    continue
+                slug = ev.get("league", {}).get("slug", "all")
+                if slug not in LEAGUES and slug != "all":
+                    continue
+                if ev["id"] not in seen:
+                    seen.add(ev["id"])
+                    ev["_liga_code"] = slug
+                    ev["_liga_name"] = LEAGUES.get(slug) or ev.get("league", {}).get("name") or slug
+                    all_evs.append(ev)
         except Exception as exc:
-            errors.append(f"{code}:{type(exc).__name__}")
-            return ()
+            errors.append(f"{d_str}:{type(exc).__name__}")
+
+    results = []
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        for batch in ex.map(_analyze_upcoming_event, all_evs):
+            results.extend(batch)
+
+    results.sort(key=lambda x: (x["startelf"], x["score"]), reverse=True)
+    if not all_evs and errors:
+        st.warning(f"API-Diagnose: {', '.join(errors[:3])}")
+    return results, len(all_evs)
 
     with ThreadPoolExecutor(max_workers=10) as ex:
         for board in ex.map(_safe_board, tuple(LEAGUES.keys())):
