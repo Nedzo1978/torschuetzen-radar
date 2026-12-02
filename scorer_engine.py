@@ -52,15 +52,16 @@ def _scan_oldb_league(shortcut):
     ln = OLDB_LEAGUES.get(shortcut, shortcut.upper())
     matches = []
     for url in (
-        f"{OLDB_BASE}/getmatchdata/{shortcut}",
         f"{OLDB_BASE}/getmatchdata/{shortcut}/2026",
         f"{OLDB_BASE}/getmatchdata/{shortcut}/2025",
     ):
         try:
             r = requests.get(url, timeout=10)
-            if r.status_code == 200 and isinstance(r.json(), list) and r.json():
-                matches = r.json()
-                break
+            if r.status_code == 200 and isinstance(r.json(), list):
+                open_m = [x for x in r.json() if not x.get("matchIsFinished")]
+                if open_m:
+                    matches = open_m[:18]
+                    break
         except Exception:
             pass
 
@@ -69,21 +70,23 @@ def _scan_oldb_league(shortcut):
 
     goalgetters = _fetch_oldb_scorers(shortcut)
     by_team = {}
+    all_top = []
     for gg in goalgetters:
         tname = str(gg.get("teamName") or "").strip().lower()
         pname = str(gg.get("goalGetterName") or "").strip()
         goals = int(gg.get("goalCount") or 0)
         pid = str(gg.get("goalGetterId") or pname)
-        if tname and pname:
-            by_team.setdefault(tname, []).append({"pid": pid, "name": pname, "goals": goals})
+        if pname:
+            entry = {"pid": pid, "name": pname, "goals": goals}
+            all_top.append(entry)
+            if tname:
+                by_team.setdefault(tname, []).append(entry)
 
     now_de = datetime.now(ZoneInfo("Europe/Berlin"))
     out = []
     ev_cnt = 0
 
     for m in matches:
-        if m.get("matchIsFinished"):
-            continue
         dt_de = _parse_oldb_dt(m)
         mins_to_ko = int((dt_de - now_de).total_seconds() // 60) if dt_de else 120
         anpfiff_str = dt_de.strftime("%d.%m. %H:%M") if dt_de else "Demnächst"
@@ -100,8 +103,10 @@ def _scan_oldb_league(shortcut):
             for k_team, plist in by_team.items():
                 if k_team in t_low or t_low in k_team or any(w in k_team for w in t_low.split() if len(w) >= 5):
                     matched.extend(plist)
+            if not matched:
+                matched = all_top[:3]
             matched.sort(key=lambda x: x["goals"], reverse=True)
-            for p in matched[:4]:
+            for p in matched[:3]:
                 g_cnt = p["goals"]
                 raw_score = 58 + min(g_cnt * 3, 28) + (8 if is_home else 0)
                 score = min(int(raw_score), 97)
@@ -128,6 +133,7 @@ def _scan_oldb_league(shortcut):
                 })
 
     return out, ev_cnt
+
 
 
 
