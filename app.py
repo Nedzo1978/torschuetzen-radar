@@ -169,8 +169,6 @@ if new_cfg != st.session_state["sc_cfg"]:
     save_settings(new_cfg)
 
 candidates, total_evs = scan_all_scorers()
-if total_evs == 0:
-    st.info(f"Prüfung: OpenLigaDB={len(requests.get('https://openligadb.de', timeout=5).json())} Einträge | SM-Key={'Ja' if st.secrets.get('SPORTMONKS_KEY','') else 'Nein'}")
 speech_queue = []
 
 for row in st.session_state["sc_log"]:
