@@ -1,45 +1,34 @@
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta
+from datetime import datetime
 import os
 from zoneinfo import ZoneInfo
 import requests
 import streamlit as st
 
-ESPN_BASE = "https://espn.com"
 TSDB_BASE = "https://thesportsdb.com"
+OLDB_BASE = "https://openligadb.de"
+
+OLDB_LEAGUES = {
+    "bl1": "🇩🇪 Bundesliga",
+    "bl2": "🇩🇪 2. Bundesliga",
+    "dfb": "🇩🇪 DFB-Pokal",
+}
 
 TSDB_LEAGUES = {
-    "4331": "🇩🇪 Bundesliga",
-    "4399": "🇩🇪 2. Bundesliga",
-    "4481": "🇩🇪 DFB-Pokal",
-    "4621": "🇦🇹 Österreich Bundesliga",
-    "4673": "🇨🇭 Schweiz Super League",
     "4328": "🇬🇧 Premier League",
     "4329": "🇬🇧 Championship",
-    "4482": "🇬🇧 FA Cup",
     "4332": "🇮🇹 Serie A",
-    "4506": "🇮🇹 Coppa Italia",
     "4335": "🇪🇸 LaLiga",
-    "4483": "🇪🇸 Copa del Rey",
     "4334": "🇫🇷 Ligue 1",
-    "4484": "🇫🇷 Coupe de France",
     "4337": "🇳🇱 Eredivisie",
     "4344": "🇵🇹 Liga Portugal",
     "4339": "🇹🇷 Süper Lig",
     "4338": "🇧🇪 Jupiler Pro League",
     "4330": "🇬🇧 Schottland Premiership",
     "4480": "🇪🇺 Champions League",
-    "4481_el": "🇪🇺 Europa League",
 }
 
 OFFENSIVE_POS = ("FORWARD", "STRIKER", "ATTACKER", "MIDFIELDER", "WINGER", "F", "FW", "ST", "CF", "LW", "RW", "AM", "CAM", "M", "MF")
-
-
-def _num(v):
-    try:
-        return float(str(v).replace("%", "").strip())
-    except Exception:
-        return 0.0
 
 
 def _estimate_scorer_quote(score, pos_str, is_fav):
@@ -54,6 +43,96 @@ def _estimate_scorer_quote(score, pos_str, is_fav):
     return max(1.55, min(round(raw_q, 2), 4.50))
 
 
+def _fetch_oldb_scorers(shortcut):
+    try:
+        r = requests.get(f"{OLDB_BASE}/getgoalgetters/{shortcut}/2026", timeout=6)
+        if r.status_code != 200 or not r.json():
+            r = requests.get(f"{OLDB_BASE}/getgoalgetters/{shortcut}/2025", timeout=6)
+        return r.json() if r.status_code == 200 else []
+    except Exception:
+        return []
+
+
+def _scan_oldb_league(shortcut):
+    ln = OLDB_LEAGUES.get(shortcut, shortcut.upper())
+    try:
+        r = requests.get(f"{OLDB_BASE}/getmatchdata/{shortcut}", timeout=6)
+        if r.status_code != 200:
+            return [], 0
+        matches = r.json() or []
+    except Exception:
+        return [], 0
+
+    goalgetters = _fetch_oldb_scorers(shortcut)
+    by_team = {}
+    for gg in goalgetters:
+        tname = str(gg.get("teamName") or "").strip().lower()
+        pname = str(gg.get("goalGetterName") or "").strip()
+        goals = int(gg.get("goalCount") or 0)
+        pid = str(gg.get("goalGetterId") or pname)
+        if tname and pname:
+            by_team.setdefault(tname, []).append({"pid": pid, "name": pname, "goals": goals})
+
+    now_de = datetime.now(ZoneInfo("Europe/Berlin"))
+    out = []
+    ev_cnt = 0
+
+    for m in matches:
+        if m.get("matchIsFinished"):
+            continue
+        dt_str = str(m.get("matchDateTimeUTC") or m.get("matchDateTime") or "")
+        try:
+            if dt_str.endswith("Z"):
+                dt_de = datetime.fromisoformat(dt_str.replace("Z", "+00:00")).astimezone(ZoneInfo("Europe/Berlin"))
+            else:
+                dt_de = datetime.fromisoformat(dt_str).replace(tzinfo=ZoneInfo("Europe/Berlin"))
+            mins_to_ko = int((dt_de - now_de).total_seconds() // 60)
+            anpfiff_str = dt_de.strftime("%d.%m. %H:%M")
+            datum_str = dt_de.strftime("%Y-%m-%d")
+        except Exception:
+            continue
+
+        if mins_to_ko < -5 or mins_to_ko > 10080:
+            continue
+        ev_cnt += 1
+        mid = str(m.get("matchID") or "")
+        heim = str(m.get("team1", {}).get("teamName") or "Heim")
+        gast = str(m.get("team2", {}).get("teamName") or "Gast")
+
+        for is_home, t_full, opp_full in ((True, heim, gast), (False, gast, heim)):
+            t_low = t_full.lower()
+            matched_players = []
+            for k_team, plist in by_team.items():
+                if k_team in t_low or t_low in k_team:
+                    matched_players.extend(plist)
+            matched_players.sort(key=lambda x: x["goals"], reverse=True)
+            for p in matched_players[:4]:
+                g_cnt = p["goals"]
+                raw_score = 56 + min(g_cnt * 3, 28) + (8 if is_home else 0)
+                score = min(int(raw_score), 97)
+                quote = _estimate_scorer_quote(score, "ST", is_home)
+                out.append({
+                    "eid": f"oldb_{mid}",
+                    "pid": p["pid"],
+                    "lc": shortcut,
+                    "ln": ln,
+                    "datum": datum_str,
+                    "anpfiff": anpfiff_str,
+                    "mins_to_ko": mins_to_ko,
+                    "spiel": f"{heim} vs. {gast}",
+                    "team": t_full,
+                    "gegner": opp_full,
+                    "spieler": p["name"],
+                    "pos": "ST",
+                    "startelf": False,
+                    "lineup_ready": False,
+                    "score": score,
+                    "quote": quote,
+                    "form": f"⚽ {g_cnt} Saisontore • {'Heimteam' if is_home else 'Auswärts'}",
+                    "is_fav": is_home,
+                })
+
+    return out, ev_cnt
 def _fetch_tsdb_players(team_id):
     if not team_id:
         return []
@@ -64,6 +143,8 @@ def _fetch_tsdb_players(team_id):
         return r.json().get("player") or []
     except Exception:
         return []
+
+
 def _analyze_tsdb_event(ev):
     status = str(ev.get("strStatus") or "").upper()
     if status in ("FT", "AET", "PEN", "CANC", "PST", "ABD"):
@@ -81,7 +162,7 @@ def _analyze_tsdb_event(ev):
     except Exception:
         return []
 
-    if mins_to_ko < -5 or mins_to_ko > 7200:
+    if mins_to_ko < -5 or mins_to_ko > 10080:
         return []
 
     eid = str(ev.get("idEvent") or "")
@@ -107,8 +188,7 @@ def _analyze_tsdb_event(ev):
 
     candidates = []
     for is_home, team_name, opp_name, tid in ((True, heim, gast, hid), (False, gast, heim, aid)):
-        players = _fetch_tsdb_players(tid)
-        for p in players:
+        for p in _fetch_tsdb_players(tid):
             pid = str(p.get("idPlayer") or "")
             pname = str(p.get("strPlayer") or "").strip()
             if not pid or not pname:
@@ -125,17 +205,13 @@ def _analyze_tsdb_event(ev):
                 continue
 
             is_st = any(k in p_up for k in ("FORWARD", "STRIKER", "ATTACK", "ST", "CF", "FW"))
-            pos_bonus = 20 if is_st else 10
-            fav_bonus = 8 if is_home else 0
-            lineup_bonus = 12 if is_starter else 0
-            raw_score = 48 + pos_bonus + fav_bonus + lineup_bonus
+            raw_score = 48 + (20 if is_st else 10) + (8 if is_home else 0) + (12 if is_starter else 0)
             score = min(int(round(raw_score)), 96)
             quote = _estimate_scorer_quote(score, pos_raw, is_home)
             short_pos = "ST" if is_st else "OM"
-            form_txt = f"Pos: {pos_raw or short_pos} • {'Heimteam' if is_home else 'Auswärts'}"
 
             candidates.append({
-                "eid": eid,
+                "eid": f"tsdb_{eid}",
                 "pid": pid,
                 "lc": lid,
                 "ln": ln,
@@ -151,7 +227,7 @@ def _analyze_tsdb_event(ev):
                 "lineup_ready": lineup_confirmed,
                 "score": score,
                 "quote": quote,
-                "form": form_txt,
+                "form": f"Pos: {pos_raw or short_pos} • {'Heimteam' if is_home else 'Auswärts'}",
                 "is_fav": is_home,
             })
 
@@ -159,73 +235,84 @@ def _analyze_tsdb_event(ev):
 
 
 def scan_all_scorers():
-    seen, all_evs = set(), []
-    errors = []
+    results = []
+    total_evs = 0
 
-    def _fetch_league_next(lid):
-        if "_" in lid:
-            return ()
-        url = f"{TSDB_BASE}/eventsnextleague.php?id={lid}"
+    with ThreadPoolExecutor(max_workers=3) as ex:
+        for batch, cnt in ex.map(_scan_oldb_league, tuple(OLDB_LEAGUES.keys())):
+            results.extend(batch)
+            total_evs += cnt
+
+    seen, tsdb_evs = set(), []
+
+    def _fetch_tsdb_next(lid):
         try:
-            r = requests.get(url, timeout=8)
+            r = requests.get(f"{TSDB_BASE}/eventsnextleague.php?id={lid}", timeout=6)
             if r.status_code != 200:
-                errors.append(f"{lid}:HTTP {r.status_code}")
                 return ()
             return r.json().get("events") or ()
-        except Exception as exc:
-            errors.append(f"{lid}:{type(exc).__name__}")
+        except Exception:
             return ()
 
     with ThreadPoolExecutor(max_workers=6) as ex:
-        for batch in ex.map(_fetch_league_next, tuple(TSDB_LEAGUES.keys())):
+        for batch in ex.map(_fetch_tsdb_next, tuple(TSDB_LEAGUES.keys())):
             for ev in batch:
                 eid = str(ev.get("idEvent") or "")
                 if eid and eid not in seen:
                     seen.add(eid)
-                    all_evs.append(ev)
+                    tsdb_evs.append(ev)
 
-    results = []
+    total_evs += len(tsdb_evs)
     with ThreadPoolExecutor(max_workers=6) as ex:
-        for batch in ex.map(_analyze_tsdb_event, all_evs):
+        for batch in ex.map(_analyze_tsdb_event, tsdb_evs):
             results.extend(batch)
 
     results.sort(key=lambda x: (x["startelf"], x["score"]), reverse=True)
-    if not all_evs and errors:
-        st.warning(f"API-Diagnose: {', '.join(errors[:3])}")
-    return results, len(all_evs)
-
-    results = []
-    with ThreadPoolExecutor(max_workers=6) as ex:
-        for batch in ex.map(_analyze_tsdb_event, all_evs):
-            results.extend(batch)
-
-    results.sort(key=lambda x: (x["startelf"], x["score"]), reverse=True)
-    return results, len(all_evs)
+    return results, total_evs
 
 
 def check_scorer_result(lc, eid, player_name):
+    target = player_name.strip().lower()
+    last_name = target.split()[-1] if target else ""
+
+    if str(eid).startswith("oldb_"):
+        mid = str(eid).replace("oldb_", "")
+        try:
+            r = requests.get(f"{OLDB_BASE}/getmatchdata/{mid}", timeout=6)
+            if r.status_code != 200:
+                return "open", ""
+            m = r.json()
+            res_list = m.get("matchResults") or []
+            end_res = next((x for x in res_list if x.get("resultTypeID") == 2), res_list[-1] if res_list else {})
+            score_txt = f"{end_res.get('pointsTeam1', 0)}:{end_res.get('pointsTeam2', 0)}" if end_res else ""
+            for g in m.get("goals") or ():
+                if g.get("isOwnGoal"):
+                    continue
+                gname = str(g.get("goalGetterName") or "").lower()
+                if target in gname or (len(last_name) >= 4 and last_name in gname):
+                    return "hit", score_txt
+            if m.get("matchIsFinished"):
+                return "miss", score_txt
+            return "open", score_txt
+        except Exception:
+            return "open", ""
+
+    clean_id = str(eid).replace("tsdb_", "")
     try:
-        r = requests.get(f"{TSDB_BASE}/lookupevent.php?id={eid}", timeout=6)
+        r = requests.get(f"{TSDB_BASE}/lookupevent.php?id={clean_id}", timeout=6)
         if r.status_code != 200:
             return "open", ""
         evs = r.json().get("events") or []
         if not evs:
             return "open", ""
         ev = evs[0]
+        hs, as_ = ev.get("intHomeScore"), ev.get("intAwayScore")
+        score_txt = f"{hs}:{as_}" if (hs is not None and as_ is not None) else ""
+        goals_txt = f"{ev.get('strHomeGoalDetails') or ''} {ev.get('strAwayGoalDetails') or ''}".lower()
+        if goals_txt.strip() and (target in goals_txt or (len(last_name) >= 4 and last_name in goals_txt)):
+            return "hit", score_txt
+        if str(ev.get("strStatus") or "").upper() in ("FT", "AET", "PEN"):
+            return "miss", score_txt
     except Exception:
-        return "open", ""
-
-    hs = ev.get("intHomeScore")
-    as_ = ev.get("intAwayScore")
-    score_txt = f"{hs}:{as_}" if (hs is not None and as_ is not None) else ""
-    status = str(ev.get("strStatus") or "").upper()
-    goals_txt = f"{ev.get('strHomeGoalDetails') or ''} {ev.get('strAwayGoalDetails') or ''}".lower()
-
-    target = player_name.strip().lower()
-    last_name = target.split()[-1] if target else ""
-    if goals_txt.strip() and (target in goals_txt or (len(last_name) >= 4 and last_name in goals_txt)):
-        return "hit", score_txt
-
-    if status in ("FT", "AET", "PEN"):
-        return "miss", score_txt
-    return "open", score_txt
+        pass
+    return "open", ""
