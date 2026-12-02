@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 import requests
@@ -38,43 +39,45 @@ def _parse_dt(m, now_de):
     return now_de + timedelta(hours=6)
 
 
-def _fetch_scorers(sc):
-    for url in (
-        f"{OLDB_BASE}/getgoalgetters/{sc}/2026",
-        f"{OLDB_BASE}/getgoalgetters/{sc}/2025",
-    ):
+def _fetch_league_bundle(item):
+    sc, ln = item
+    matches = []
+    for url in (f"{OLDB_BASE}/getmatchdata/{sc}", f"{OLDB_BASE}/getmatchdata/{sc}/2026"):
         try:
-            r = requests.get(url, timeout=8)
-            if r.status_code == 200 and isinstance(r.json(), list) and r.json():
-                return r.json()
+            r = requests.get(url, timeout=6)
+            if r.status_code == 200 and isinstance(r.json(), list):
+                open_m = [x for x in r.json() if not x.get("matchIsFinished")]
+                if open_m:
+                    matches = open_m[:10]
+                    break
         except Exception:
             pass
-    return []
+
+    scorers = []
+    if matches:
+        for url in (f"{OLDB_BASE}/getgoalgetters/{sc}/2026", f"{OLDB_BASE}/getgoalgetters/{sc}/2025"):
+            try:
+                sr = requests.get(url, timeout=6)
+                if sr.status_code == 200 and isinstance(sr.json(), list) and sr.json():
+                    scorers = sr.json()
+                    break
+            except Exception:
+                pass
+    return sc, ln, matches, scorers
+
+
 def scan_all_scorers():
     now_de = datetime.now(ZoneInfo("Europe/Berlin"))
     results = []
     ev_cnt = 0
 
-    for sc, ln in OLDB_LEAGUES.items():
-        matches = []
-        for url in (
-            f"{OLDB_BASE}/getmatchdata/{sc}",
-            f"{OLDB_BASE}/getmatchdata/{sc}/2026",
-        ):
-            try:
-                r = requests.get(url, timeout=8)
-                if r.status_code == 200 and isinstance(r.json(), list):
-                    open_m = [x for x in r.json() if not x.get("matchIsFinished")]
-                    if open_m:
-                        matches = open_m[:12]
-                        break
-            except Exception:
-                pass
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        bundles = list(ex.map(_fetch_league_bundle, tuple(OLDB_LEAGUES.items())))
 
+    for sc, ln, matches, scorers in bundles:
         if not matches:
             continue
 
-        scorers = _fetch_scorers(sc)
         by_team = {}
         for gg in scorers:
             pname = str(gg.get("goalGetterName") or "").strip()
@@ -108,7 +111,6 @@ def scan_all_scorers():
                 for p in matched[:2]:
                     g_cnt = p["goals"]
                     score = min(58 + min(g_cnt * 3, 28) + (8 if is_home else 0), 97)
-                    quote = _estimate_scorer_quote(score, is_home)
                     results.append({
                         "eid": f"oldb_{mid}",
                         "pid": p["pid"],
@@ -125,7 +127,7 @@ def scan_all_scorers():
                         "startelf": 0 <= mins <= 75,
                         "lineup_ready": 0 <= mins <= 75,
                         "score": score,
-                        "quote": quote,
+                        "quote": _estimate_scorer_quote(score, is_home),
                         "form": f"⚽ {g_cnt} Saisontore • {'Heimteam' if is_home else 'Auswärts'}",
                         "is_fav": is_home,
                     })
@@ -139,7 +141,7 @@ def check_scorer_result(lc, eid, player_name):
     last_name = target.split()[-1] if target else ""
     mid = str(eid).replace("oldb_", "")
     try:
-        r = requests.get(f"{OLDB_BASE}/getmatchdata/{mid}", timeout=8)
+        r = requests.get(f"{OLDB_BASE}/getmatchdata/{mid}", timeout=6)
         if r.status_code == 200:
             m = r.json()
             res_list = m.get("matchResults") or []
