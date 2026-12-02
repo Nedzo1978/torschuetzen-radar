@@ -159,29 +159,40 @@ def _analyze_tsdb_event(ev):
 
 
 def scan_all_scorers():
-    now_de = datetime.now(ZoneInfo("Europe/Berlin"))
-    days = tuple((now_de + timedelta(days=d)).strftime("%Y-%m-%d") for d in range(5))
     seen, all_evs = set(), []
+    errors = []
 
-    def _fetch_day(d_str):
+    def _fetch_league_next(lid):
+        if "_" in lid:
+            return ()
+        url = f"{TSDB_BASE}/eventsnextleague.php?id={lid}"
         try:
-            r = requests.get(f"{TSDB_BASE}/eventsday.php?d={d_str}&s=Soccer", timeout=8)
+            r = requests.get(url, timeout=8)
             if r.status_code != 200:
+                errors.append(f"{lid}:HTTP {r.status_code}")
                 return ()
             return r.json().get("events") or ()
-        except Exception:
+        except Exception as exc:
+            errors.append(f"{lid}:{type(exc).__name__}")
             return ()
 
-    with ThreadPoolExecutor(max_workers=5) as ex:
-        for batch in ex.map(_fetch_day, days):
+    with ThreadPoolExecutor(max_workers=6) as ex:
+        for batch in ex.map(_fetch_league_next, tuple(TSDB_LEAGUES.keys())):
             for ev in batch:
-                lid = str(ev.get("idLeague") or "")
-                if lid not in TSDB_LEAGUES:
-                    continue
                 eid = str(ev.get("idEvent") or "")
                 if eid and eid not in seen:
                     seen.add(eid)
                     all_evs.append(ev)
+
+    results = []
+    with ThreadPoolExecutor(max_workers=6) as ex:
+        for batch in ex.map(_analyze_tsdb_event, all_evs):
+            results.extend(batch)
+
+    results.sort(key=lambda x: (x["startelf"], x["score"]), reverse=True)
+    if not all_evs and errors:
+        st.warning(f"API-Diagnose: {', '.join(errors[:3])}")
+    return results, len(all_evs)
 
     results = []
     with ThreadPoolExecutor(max_workers=6) as ex:
