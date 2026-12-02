@@ -58,10 +58,16 @@ def _fetch_board(code):
     evs_out = []
     seen_local = set()
     now_de = datetime.now(ZoneInfo("Europe/Berlin"))
-    days = tuple((now_de + timedelta(days=d)).strftime("%Y%m%d") for d in range(5))
-    for d_str in days:
+    urls = [f"{BASE_URL}/{code}/scoreboard"]
+    for d in range(1, 5):
+        d_str = (now_de + timedelta(days=d)).strftime("%Y%m%d")
+        urls.append(f"{BASE_URL}/{code}/scoreboard?dates={d_str}")
+    for u in urls:
         try:
-            data = requests.get(f"{BASE_URL}/{code}/scoreboard?dates={d_str}", headers=HEADERS, timeout=6).json()
+            r = requests.get(u, headers=HEADERS, timeout=6)
+            if r.status_code != 200:
+                continue
+            data = r.json()
             for ev in data.get("events", ()):
                 eid = ev.get("id")
                 if eid and eid not in seen_local:
