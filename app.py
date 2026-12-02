@@ -169,16 +169,6 @@ if new_cfg != st.session_state["sc_cfg"]:
     save_settings(new_cfg)
 
 candidates, total_evs = scan_all_scorers()
-if total_evs == 0:
-    for test_name, test_url in (
-        ("OpenLigaDB", "https://openligadb.de"),
-        ("ESPN", "https://espn.com"),
-    ):
-        try:
-            tr = requests.get(test_url, timeout=5)
-            st.caption(f"🔍 {test_name}: HTTP {tr.status_code} | Länge: {len(tr.text)} Zeichen")
-        except Exception as exc:
-            st.caption(f"🔍 {test_name}: Fehler {type(exc).__name__}")
 speech_queue = []
 
 for row in st.session_state["sc_log"]:
