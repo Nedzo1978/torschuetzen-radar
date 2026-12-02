@@ -53,15 +53,27 @@ def _num(v):
 
 
 def _fetch_board(code):
-    try:
-        data = requests.get(f"{BASE_URL}/{code}/scoreboard", timeout=6).json()
-        evs = data.get("events", ())
-        for ev in evs:
-            ev["_liga_code"] = code
-            ev["_liga_name"] = LEAGUES.get(code) or ev.get("league", {}).get("name") or code
-        return evs
-    except Exception:
-        return ()
+    evs_out = []
+    seen_local = set()
+    now_de = datetime.now(ZoneInfo("Europe/Berlin"))
+    from datetime import timedelta
+    days = (
+        now_de.strftime("%Y%m%d"),
+        (now_de + timedelta(days=1)).strftime("%Y%m%d"),
+    )
+    for d_str in days:
+        try:
+            data = requests.get(f"{BASE_URL}/{code}/scoreboard?dates={d_str}", timeout=6).json()
+            for ev in data.get("events", ()):
+                eid = ev.get("id")
+                if eid and eid not in seen_local:
+                    seen_local.add(eid)
+                    ev["_liga_code"] = code
+                    ev["_liga_name"] = LEAGUES.get(code) or ev.get("league", {}).get("name") or code
+                    evs_out.append(ev)
+        except Exception:
+            pass
+    return evs_out
 
 
 def _parse_stat_map(athlete_entry):
@@ -102,7 +114,7 @@ def _analyze_upcoming_event(ev):
         anpfiff_str = "--:--"
         datum_str = datetime.now(ZoneInfo("Europe/Berlin")).strftime("%Y-%m-%d")
 
-    if mins_to_ko < -5 or mins_to_ko > 720:
+    if mins_to_ko < -5 or mins_to_ko > 2160:
         return []
 
     cs = tuple(comp.get("competitors", ()))
