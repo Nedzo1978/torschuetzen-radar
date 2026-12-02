@@ -48,8 +48,10 @@ def _build_team_scorers(all_season_matches):
         t2 = str(sm.get("team2", {}).get("teamName") or "").strip().lower()
         prev1, prev2 = 0, 0
         for g in sm.get("goals") or ():
-            s1 = int(g.get("scoreTeam1") or prev1)
-            s2 = int(g.get("scoreTeam2") or prev2)
+            raw_s1 = g.get("scoreTeam1")
+            raw_s2 = g.get("scoreTeam2")
+            s1 = int(raw_s1) if raw_s1 is not None else prev1
+            s2 = int(raw_s2) if raw_s2 is not None else prev2
             pname = str(g.get("goalGetterName") or "").strip()
             pid = str(g.get("goalGetterId") or pname)
             if pname and not g.get("isOwnGoal"):
