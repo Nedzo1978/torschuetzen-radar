@@ -73,8 +73,8 @@ def scan_all_scorers():
     for sc, ln in OLDB_LEAGUES.items():
         season_matches = []
         for url in (
-            f"{OLDB_BASE}/getmatchdata/{sc}/2026",
             f"{OLDB_BASE}/getmatchdata/{sc}",
+            f"{OLDB_BASE}/getmatchdata/{sc}/2026",
         ):
             try:
                 r = requests.get(url, timeout=6)
