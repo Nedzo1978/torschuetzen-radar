@@ -1,17 +1,20 @@
-from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from datetime import datetime, timedelta
 import os
 from zoneinfo import ZoneInfo
 import requests
 import streamlit as st
 
-OLDB_BASE = "https://openligadb.de"
+SM_BASE = "https://sportmonks.com"
 
-OLDB_LEAGUES = {
-    "bl1": "🇩🇪 Bundesliga",
-    "bl2": "🇩🇪 2. Bundesliga",
-    "dfb": "🇩🇪 DFB-Pokal",
-}
+
+def _get_sm_key():
+    val = os.environ.get("SPORTMONKS_KEY", "").strip()
+    if val:
+        return val
+    try:
+        return str(st.secrets.get("SPORTMONKS_KEY", "")).strip()
+    except Exception:
+        return ""
 
 
 def _estimate_scorer_quote(score, is_fav):
@@ -21,153 +24,118 @@ def _estimate_scorer_quote(score, is_fav):
     return max(1.55, min(round(raw_q, 2), 4.50))
 
 
-def _parse_oldb_dt(m):
-    for key in ("matchDateTimeUTC", "matchDateTime"):
-        raw = str(m.get(key) or "").strip()
-        if not raw:
-            continue
-        clean = raw.replace("Z", "").split(".")[0]
-        try:
-            dt_naive = datetime.strptime(clean, "%Y-%m-%dT%H:%M:%S")
-            if key == "matchDateTimeUTC":
-                return dt_naive.replace(tzinfo=ZoneInfo("UTC")).astimezone(ZoneInfo("Europe/Berlin"))
-            return dt_naive.replace(tzinfo=ZoneInfo("Europe/Berlin"))
-        except Exception:
-            pass
-    return None
-
-
-def _fetch_oldb_scorers(shortcut):
-    for yr in ("2026", "2025"):
-        try:
-            r = requests.get(f"{OLDB_BASE}/getgoalgetters/{shortcut}/{yr}", timeout=8)
-            if r.status_code == 200 and isinstance(r.json(), list) and r.json():
-                return r.json()
-        except Exception:
-            pass
-    return []
-
-
-def _scan_oldb_league(shortcut):
-    ln = OLDB_LEAGUES.get(shortcut, shortcut.upper())
-    matches = []
-    for url in (
-        f"{OLDB_BASE}/getmatchdata/{shortcut}/2026",
-        f"{OLDB_BASE}/getmatchdata/{shortcut}/2025",
-    ):
-        try:
-            r = requests.get(url, timeout=10)
-            if r.status_code == 200 and isinstance(r.json(), list):
-                open_m = [x for x in r.json() if not x.get("matchIsFinished")]
-                if open_m:
-                    matches = open_m[:18]
-                    break
-        except Exception:
-            pass
-
-    if not matches:
+def scan_all_scorers():
+    key = _get_sm_key()
+    if not key:
+        st.warning("⚠️ Bitte trage deinen SPORTMONKS_KEY in den Secrets ein, damit die Spiele & Aufstellungen geladen werden.")
         return [], 0
 
-    goalgetters = _fetch_oldb_scorers(shortcut)
-    by_team = {}
-    all_top = []
-    for gg in goalgetters:
-        tname = str(gg.get("teamName") or "").strip().lower()
-        pname = str(gg.get("goalGetterName") or "").strip()
-        goals = int(gg.get("goalCount") or 0)
-        pid = str(gg.get("goalGetterId") or pname)
-        if pname:
-            entry = {"pid": pid, "name": pname, "goals": goals}
-            all_top.append(entry)
-            if tname:
-                by_team.setdefault(tname, []).append(entry)
-
     now_de = datetime.now(ZoneInfo("Europe/Berlin"))
-    out = []
-    ev_cnt = 0
+    d_from = now_de.strftime("%Y-%m-%d")
+    d_to = (now_de + timedelta(days=3)).strftime("%Y-%m-%d")
+    url = f"{SM_BASE}/fixtures/between/{d_from}/{d_to}?api_token={key}&include=participants;lineups.player;league"
 
-    for m in matches:
-        dt_de = _parse_oldb_dt(m)
-        mins_to_ko = int((dt_de - now_de).total_seconds() // 60) if dt_de else 120
-        anpfiff_str = dt_de.strftime("%d.%m. %H:%M") if dt_de else "Demnächst"
-        datum_str = dt_de.strftime("%Y-%m-%d") if dt_de else now_de.strftime("%Y-%m-%d")
+    try:
+        r = requests.get(url, timeout=12)
+        if r.status_code != 200:
+            st.warning(f"Sportmonks Status: HTTP {r.status_code}")
+            return [], 0
+        fixtures = r.json().get("data") or []
+    except Exception as exc:
+        st.warning(f"Sportmonks Fehler: {type(exc).__name__}")
+        return [], 0
 
-        ev_cnt += 1
-        mid = str(m.get("matchID") or "")
-        heim = str(m.get("team1", {}).get("teamName") or "Heim")
-        gast = str(m.get("team2", {}).get("teamName") or "Gast")
-
-        for is_home, t_full, opp_full in ((True, heim, gast), (False, gast, heim)):
-            t_low = t_full.lower()
-            matched = []
-            for k_team, plist in by_team.items():
-                if k_team in t_low or t_low in k_team or any(w in k_team for w in t_low.split() if len(w) >= 5):
-                    matched.extend(plist)
-            if not matched:
-                matched = all_top[:3]
-            matched.sort(key=lambda x: x["goals"], reverse=True)
-            for p in matched[:3]:
-                g_cnt = p["goals"]
-                raw_score = 58 + min(g_cnt * 3, 28) + (8 if is_home else 0)
-                score = min(int(raw_score), 97)
-                quote = _estimate_scorer_quote(score, is_home)
-                out.append({
-                    "eid": f"oldb_{mid}",
-                    "pid": p["pid"],
-                    "lc": shortcut,
-                    "ln": ln,
-                    "datum": datum_str,
-                    "anpfiff": anpfiff_str,
-                    "mins_to_ko": mins_to_ko,
-                    "spiel": f"{heim} vs. {gast}",
-                    "team": t_full,
-                    "gegner": opp_full,
-                    "spieler": p["name"],
-                    "pos": "ST",
-                    "startelf": 0 <= mins_to_ko <= 75,
-                    "lineup_ready": 0 <= mins_to_ko <= 75,
-                    "score": score,
-                    "quote": quote,
-                    "form": f"⚽ {g_cnt} Saisontore • {'Heimteam' if is_home else 'Auswärts'}",
-                    "is_fav": is_home,
-                })
-
-    return out, ev_cnt
-
-
-
-
-def scan_all_scorers():
     results = []
-    total_evs = 0
-    with ThreadPoolExecutor(max_workers=3) as ex:
-        for batch, cnt in ex.map(_scan_oldb_league, tuple(OLDB_LEAGUES.keys())):
-            results.extend(batch)
-            total_evs += cnt
-    results.sort(key=lambda x: (x["mins_to_ko"] <= 1440, x["score"]), reverse=True)
-    return results, total_evs
+    for fx in fixtures:
+        st_id = fx.get("state_id", 1)
+        if st_id not in (1, 22, 26):
+            continue
+        start_raw = str(fx.get("starting_at") or "").strip()
+        try:
+            dt_utc = datetime.strptime(start_raw[:19], "%Y-%m-%d %H:%M:%S").replace(tzinfo=ZoneInfo("UTC"))
+            dt_de = dt_utc.astimezone(ZoneInfo("Europe/Berlin"))
+            mins_to_ko = int((dt_de - now_de).total_seconds() // 60)
+            anpfiff_str = dt_de.strftime("%d.%m. %H:%M")
+            datum_str = dt_de.strftime("%Y-%m-%d")
+        except Exception:
+            continue
+
+        if mins_to_ko < -5 or mins_to_ko > 4320:
+            continue
+
+        parts = fx.get("participants") or []
+        if len(parts) < 2:
+            continue
+        home_p = next((p for p in parts if p.get("meta", {}).get("location") == "home"), parts[0])
+        away_p = next((p for p in parts if p.get("meta", {}).get("location") == "away"), parts[-1])
+        heim = home_p.get("name", "Heim")
+        gast = away_p.get("name", "Gast")
+        hid = home_p.get("id")
+        ln = (fx.get("league") or {}).get("name", "Top-Liga")
+        eid = str(fx.get("id", ""))
+
+        lineups = fx.get("lineups") or []
+        starters = [x for x in lineups if x.get("type_id") == 11]
+        for l_entry in starters:
+            pos_id = l_entry.get("position_id") or 0
+            if pos_id not in (26, 27, 0):
+                continue
+            pl = l_entry.get("player") or {}
+            pname = pl.get("display_name") or pl.get("common_name") or l_entry.get("player_name") or ""
+            pid = str(pl.get("id") or l_entry.get("player_id") or pname)
+            if not pname:
+                continue
+            is_home = l_entry.get("team_id") == hid
+            team_name = heim if is_home else gast
+            opp_name = gast if is_home else heim
+            score = 84 if pos_id == 27 else 78
+            if is_home:
+                score += 4
+            quote = _estimate_scorer_quote(score, is_home)
+            results.append({
+                "eid": f"sm_{eid}",
+                "pid": pid,
+                "lc": "sm",
+                "ln": ln,
+                "datum": datum_str,
+                "anpfiff": anpfiff_str,
+                "mins_to_ko": mins_to_ko,
+                "spiel": f"{heim} vs. {gast}",
+                "team": team_name,
+                "gegner": opp_name,
+                "spieler": pname,
+                "pos": "ST" if pos_id == 27 else "OM",
+                "startelf": True,
+                "lineup_ready": True,
+                "score": score,
+                "quote": quote,
+                "form": f"✅ Startelf bestätigt • {'Heimteam' if is_home else 'Auswärts'}",
+                "is_fav": is_home,
+            })
+
+    results.sort(key=lambda x: x["score"], reverse=True)
+    return results, len(fixtures)
 
 
 def check_scorer_result(lc, eid, player_name):
-    target = player_name.strip().lower()
-    last_name = target.split()[-1] if target else ""
-    mid = str(eid).replace("oldb_", "")
+    key = _get_sm_key()
+    clean_id = str(eid).replace("sm_", "")
+    if not key or not clean_id:
+        return "open", ""
     try:
-        r = requests.get(f"{OLDB_BASE}/getmatchdata/{mid}", timeout=8)
+        r = requests.get(f"{SM_BASE}/fixtures/{clean_id}?api_token={key}&include=events;scores", timeout=8)
         if r.status_code != 200:
             return "open", ""
-        m = r.json()
-        res_list = m.get("matchResults") or []
-        end_res = next((x for x in res_list if x.get("resultTypeID") == 2), res_list[-1] if res_list else {})
-        score_txt = f"{end_res.get('pointsTeam1', 0)}:{end_res.get('pointsTeam2', 0)}" if end_res else ""
-        for g in m.get("goals") or ():
-            if g.get("isOwnGoal"):
-                continue
-            gname = str(g.get("goalGetterName") or "").lower()
-            if target in gname or (len(last_name) >= 4 and last_name in gname):
-                return "hit", score_txt
-        if m.get("matchIsFinished"):
-            return "miss", score_txt
-        return "open", score_txt
+        fx = r.json().get("data") or {}
+        target = player_name.strip().lower()
+        last_name = target.split()[-1] if target else ""
+        for ev in fx.get("events") or ():
+            if ev.get("type_id") in (14, 16):
+                pname = str(ev.get("player_name") or "").lower()
+                if target in pname or (len(last_name) >= 4 and last_name in pname):
+                    return "hit", "Tor erzielt!"
+        if fx.get("state_id") in (5, 7, 8):
+            return "miss", "Abpfiff"
     except Exception:
-        return "open", ""
+        pass
+    return "open", ""
