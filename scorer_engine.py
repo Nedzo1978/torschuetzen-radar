@@ -6,7 +6,7 @@ import requests
 import streamlit as st
 
 BASE_URL = "https://espn.com"
-HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+HEADERS = {}
 
 LEAGUES = {
     "ger.1": "🇩🇪 Bundesliga",
