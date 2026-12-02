@@ -243,8 +243,26 @@ def _analyze_upcoming_event(ev):
 
 def scan_all_scorers():
     seen, all_evs = set(), []
+    errors = []
+
+    def _safe_board(code):
+        url = f"{BASE_URL}/{code}/scoreboard?limit=100"
+        try:
+            r = requests.get(url, headers=HEADERS, timeout=8)
+            if r.status_code != 200:
+                errors.append(f"{code}:HTTP {r.status_code}")
+                return ()
+            evs = r.json().get("events", ())
+            for ev in evs:
+                ev["_liga_code"] = code
+                ev["_liga_name"] = LEAGUES.get(code) or ev.get("league", {}).get("name") or code
+            return evs
+        except Exception as exc:
+            errors.append(f"{code}:{type(exc).__name__}")
+            return ()
+
     with ThreadPoolExecutor(max_workers=10) as ex:
-        for board in ex.map(_fetch_board, tuple(LEAGUES.keys())):
+        for board in ex.map(_safe_board, tuple(LEAGUES.keys())):
             for ev in board:
                 nm = ev.get("name", "")
                 if any(x in nm for x in ("U17", "U18", "U19", "U20", "U21", "U23", "Women")):
@@ -259,35 +277,6 @@ def scan_all_scorers():
             results.extend(batch)
 
     results.sort(key=lambda x: (x["startelf"], x["score"]), reverse=True)
+    if not all_evs and errors:
+        st.warning(f"API-Diagnose: {', '.join(errors[:3])}")
     return results, len(all_evs)
-
-
-def check_scorer_result(lc, eid, player_name):
-    try:
-        summ = requests.get(f"{BASE_URL}/{lc or 'all'}/summary?event={eid}", timeout=6).json()
-    except Exception:
-        return "open", ""
-
-    comp = next(iter(summ.get("header", {}).get("competitions", ())), {})
-    st_obj = comp.get("status", {}).get("type", {})
-    state = st_obj.get("state", "")
-    cs = tuple(comp.get("competitors", ()))
-    score_txt = f"{cs[0].get('score', '0')}:{cs[-1].get('score', '0')}" if len(cs) >= 2 else ""
-
-    target = player_name.strip().lower()
-    last_name = target.split()[-1] if target else ""
-
-    for kev in summ.get("keyEvents", ()):
-        ktype = str(kev.get("type", {}).get("text", "")).lower()
-        ktext = str(kev.get("text", "")).lower()
-        if "goal" in ktype and "own" not in ktype:
-            if target in ktext or (len(last_name) >= 4 and last_name in ktext):
-                return "hit", score_txt
-            for part in kev.get("participants", ()):
-                aname = str(part.get("athlete", {}).get("displayName", "")).lower()
-                if target == aname or (len(last_name) >= 4 and last_name in aname):
-                    return "hit", score_txt
-
-    if state == "post":
-        return "miss", score_txt
-    return "open", score_txt
