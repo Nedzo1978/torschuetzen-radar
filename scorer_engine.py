@@ -44,7 +44,7 @@ def _fetch_league_bundle(item):
     matches = []
     for url in (f"{OLDB_BASE}/getmatchdata/{sc}", f"{OLDB_BASE}/getmatchdata/{sc}/2026"):
         try:
-            r = requests.get(url, timeout=6)
+            r = requests.get(url, timeout=10)
             if r.status_code == 200 and isinstance(r.json(), list):
                 open_m = [x for x in r.json() if not x.get("matchIsFinished")]
                 if open_m:
@@ -71,7 +71,7 @@ def scan_all_scorers():
     results = []
     ev_cnt = 0
 
-    with ThreadPoolExecutor(max_workers=8) as ex:
+    with ThreadPoolExecutor(max_workers=1) as ex:
         bundles = list(ex.map(_fetch_league_bundle, tuple(OLDB_LEAGUES.items())))
 
     for sc, ln, matches, scorers in bundles:
