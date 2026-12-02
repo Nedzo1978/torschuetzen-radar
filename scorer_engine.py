@@ -52,9 +52,9 @@ def _scan_oldb_league(shortcut):
     ln = OLDB_LEAGUES.get(shortcut, shortcut.upper())
     matches = []
     for url in (
+        f"{OLDB_BASE}/getmatchdata/{shortcut}",
         f"{OLDB_BASE}/getmatchdata/{shortcut}/2026",
         f"{OLDB_BASE}/getmatchdata/{shortcut}/2025",
-        f"{OLDB_BASE}/getmatchdata/{shortcut}",
     ):
         try:
             r = requests.get(url, timeout=10)
@@ -69,17 +69,13 @@ def _scan_oldb_league(shortcut):
 
     goalgetters = _fetch_oldb_scorers(shortcut)
     by_team = {}
-    all_top = []
     for gg in goalgetters:
         tname = str(gg.get("teamName") or "").strip().lower()
         pname = str(gg.get("goalGetterName") or "").strip()
         goals = int(gg.get("goalCount") or 0)
         pid = str(gg.get("goalGetterId") or pname)
-        if pname:
-            entry = {"pid": pid, "name": pname, "goals": goals, "team": tname}
-            all_top.append(entry)
-            if tname:
-                by_team.setdefault(tname, []).append(entry)
+        if tname and pname:
+            by_team.setdefault(tname, []).append({"pid": pid, "name": pname, "goals": goals})
 
     now_de = datetime.now(ZoneInfo("Europe/Berlin"))
     out = []
@@ -89,18 +85,14 @@ def _scan_oldb_league(shortcut):
         if m.get("matchIsFinished"):
             continue
         dt_de = _parse_oldb_dt(m)
-        if not dt_de:
-            continue
-        mins_to_ko = int((dt_de - now_de).total_seconds() // 60)
-        if mins_to_ko < -10 or mins_to_ko > 20160:
-            continue
+        mins_to_ko = int((dt_de - now_de).total_seconds() // 60) if dt_de else 120
+        anpfiff_str = dt_de.strftime("%d.%m. %H:%M") if dt_de else "Demnächst"
+        datum_str = dt_de.strftime("%Y-%m-%d") if dt_de else now_de.strftime("%Y-%m-%d")
 
         ev_cnt += 1
         mid = str(m.get("matchID") or "")
         heim = str(m.get("team1", {}).get("teamName") or "Heim")
         gast = str(m.get("team2", {}).get("teamName") or "Gast")
-        anpfiff_str = dt_de.strftime("%d.%m. %H:%M")
-        datum_str = dt_de.strftime("%Y-%m-%d")
 
         for is_home, t_full, opp_full in ((True, heim, gast), (False, gast, heim)):
             t_low = t_full.lower()
@@ -127,8 +119,8 @@ def _scan_oldb_league(shortcut):
                     "gegner": opp_full,
                     "spieler": p["name"],
                     "pos": "ST",
-                    "startelf": mins_to_ko <= 75,
-                    "lineup_ready": mins_to_ko <= 75,
+                    "startelf": 0 <= mins_to_ko <= 75,
+                    "lineup_ready": 0 <= mins_to_ko <= 75,
                     "score": score,
                     "quote": quote,
                     "form": f"⚽ {g_cnt} Saisontore • {'Heimteam' if is_home else 'Auswärts'}",
@@ -136,6 +128,7 @@ def _scan_oldb_league(shortcut):
                 })
 
     return out, ev_cnt
+
 
 
 def scan_all_scorers():
