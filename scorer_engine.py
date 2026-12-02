@@ -66,6 +66,8 @@ def _build_team_scorers(all_season_matches):
     for (tname, _), pdata in player_goals.items():
         by_team.setdefault(tname, []).append(pdata)
     return by_team
+
+
 def scan_all_scorers():
     now_de = datetime.now(ZoneInfo("Europe/Berlin"))
     results = []
