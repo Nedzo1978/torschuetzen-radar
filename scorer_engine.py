@@ -129,8 +129,9 @@ def scan_all_scorers():
             for is_home, t_full, opp_full in ((True, heim, gast), (False, gast, heim)):
                 t_low = t_full.lower()
                 matched = []
+                skip_words = {"united", "city", "madrid", "milan", "inter", "athletic", "sporting", "dynamo", "union"}
                 for kt, plist in by_team.items():
-                    if kt in t_low or t_low in kt or any(w in kt for w in t_low.split() if len(w) >= 5):
+                    if kt in t_low or t_low in kt or any(w in kt for w in t_low.split() if len(w) >= 5 and w not in skip_words and w != "manchester"):
                         matched.extend(plist)
                 if not matched:
                     matched = [{"pid": f"{mid}_{is_home}", "name": f"Top-Stürmer ({t_full})", "goals": 3}]
