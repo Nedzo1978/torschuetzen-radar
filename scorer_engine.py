@@ -56,14 +56,22 @@ def _fetch_oldb_scorers(shortcut):
 def _scan_oldb_league(shortcut):
     ln = OLDB_LEAGUES.get(shortcut, shortcut.upper())
     matches = []
-    for yr in ("2026", "2025"):
+    endpoints = (
+        f"{OLDB_BASE}/getmatchdata/{shortcut}/2026",
+        f"{OLDB_BASE}/getmatchdata/{shortcut}/2025",
+        f"{OLDB_BASE}/getmatchdata/{shortcut}",
+    )
+    for url in endpoints:
         try:
-            r = requests.get(f"{OLDB_BASE}/getmatchdata/{shortcut}/{yr}", timeout=8)
-            if r.status_code == 200 and isinstance(r.json(), list) and r.json():
-                matches = r.json()
-                break
+            r = requests.get(url, timeout=10)
+            if r.status_code == 200:
+                payload = r.json()
+                if isinstance(payload, list) and len(payload) > 0:
+                    matches = payload
+                    break
         except Exception:
-            pass
+            continue
+
     if not matches:
         return [], 0
 
@@ -137,6 +145,7 @@ def _scan_oldb_league(shortcut):
                 })
 
     return out, ev_cnt
+
 
 def _fetch_tsdb_players(team_id):
     if not team_id:
