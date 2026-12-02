@@ -2,7 +2,7 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 import requests
 
-OLDB_BASE = "https://api.openligadb.de"
+OLDB_BASE = "https://openligadb.de"
 
 OLDB_LEAGUES = {
     "dfb": "🇩🇪 DFB-Pokal",
@@ -38,57 +38,72 @@ def _parse_dt(m, now_de):
     return now_de + timedelta(hours=6)
 
 
-def _fetch_scorers(sc):
-    for url in (
-        f"{OLDB_BASE}/getgoalgetters/{sc}/2026",
-        f"{OLDB_BASE}/getgoalgetters/{sc}/2025",
-    ):
-        try:
-            r = requests.get(url, timeout=8)
-            if r.status_code == 200 and isinstance(r.json(), list) and r.json():
-                return r.json()
-        except Exception:
-            pass
-    return []
+def _build_team_scorers(all_season_matches):
+    by_team = {}
+    player_goals = {}
+    for sm in all_season_matches:
+        if not sm.get("matchIsFinished"):
+            continue
+        t1 = str(sm.get("team1", {}).get("teamName") or "").strip().lower()
+        t2 = str(sm.get("team2", {}).get("teamName") or "").strip().lower()
+        prev1, prev2 = 0, 0
+        for g in sm.get("goals") or ():
+            s1 = int(g.get("scoreTeam1") or prev1)
+            s2 = int(g.get("scoreTeam2") or prev2)
+            pname = str(g.get("goalGetterName") or "").strip()
+            pid = str(g.get("goalGetterId") or pname)
+            if pname and not g.get("isOwnGoal"):
+                scorer_team = t1 if s1 > prev1 else (t2 if s2 > prev2 else "")
+                if scorer_team:
+                    key = (scorer_team, pname)
+                    if key not in player_goals:
+                        player_goals[key] = {"pid": pid, "name": pname, "goals": 0}
+                    player_goals[key]["goals"] += 1
+            prev1, prev2 = s1, s2
 
-
+    for (tname, _), pdata in player_goals.items():
+        by_team.setdefault(tname, []).append(pdata)
+    return by_team
 def scan_all_scorers():
     now_de = datetime.now(ZoneInfo("Europe/Berlin"))
     results = []
     ev_cnt = 0
 
+    bl1_season = []
+    try:
+        r_bl1 = requests.get(f"{OLDB_BASE}/getmatchdata/bl1/2026", timeout=8)
+        if r_bl1.status_code == 200 and isinstance(r_bl1.json(), list):
+            bl1_season = r_bl1.json()
+    except Exception:
+        pass
+    bl1_scorers = _build_team_scorers(bl1_season)
+
     for sc, ln in OLDB_LEAGUES.items():
-        matches = []
+        season_matches = []
         for url in (
-            f"{OLDB_BASE}/getmatchdata/{sc}",
             f"{OLDB_BASE}/getmatchdata/{sc}/2026",
+            f"{OLDB_BASE}/getmatchdata/{sc}",
         ):
             try:
                 r = requests.get(url, timeout=8)
-                if r.status_code == 200 and isinstance(r.json(), list):
-                    open_m = [x for x in r.json() if not x.get("matchIsFinished")]
-                    if open_m:
-                        matches = open_m[:12]
-                        break
+                if r.status_code == 200 and isinstance(r.json(), list) and r.json():
+                    season_matches = r.json()
+                    break
             except Exception:
                 pass
 
-        if not matches:
+        if not season_matches:
             continue
 
-        scorers = _fetch_scorers(sc)
-        by_team = {}
-        top_list = []
-        for gg in scorers:
-            pname = str(gg.get("goalGetterName") or "").strip()
-            tname = str(gg.get("teamName") or "").strip().lower()
-            goals = int(gg.get("goalCount") or 0)
-            pid = str(gg.get("goalGetterId") or pname)
-            if pname:
-                item = {"pid": pid, "name": pname, "goals": goals}
-                top_list.append(item)
-                if tname:
-                    by_team.setdefault(tname, []).append(item)
+        open_m = [x for x in season_matches if not x.get("matchIsFinished")]
+        if not open_m:
+            continue
+        matches = open_m[:12]
+
+        by_team = _build_team_scorers(season_matches)
+        if sc == "dfb":
+            for kt, plist in bl1_scorers.items():
+                by_team.setdefault(kt, []).extend(plist)
 
         for m in matches:
             dt_de = _parse_dt(m, now_de)
@@ -108,13 +123,16 @@ def scan_all_scorers():
                 for kt, plist in by_team.items():
                     if kt in t_low or t_low in kt or any(w in kt for w in t_low.split() if len(w) >= 5):
                         matched.extend(plist)
-                if not matched:
-                    if sc in ("bl1", "bl2", "bl3", "dfb") and top_list:
-                        matched = top_list[:2]
-                    else:
-                        matched = [{"pid": f"{mid}_{is_home}", "name": f"Top-Stürmer ({t_full})", "goals": 4}]
-                matched.sort(key=lambda x: x["goals"], reverse=True)
-                for p in matched[:2]:
+                seen_names = set()
+                unique_matched = []
+                for p in sorted(matched, key=lambda x: x["goals"], reverse=True):
+                    if p["name"] not in seen_names:
+                        seen_names.add(p["name"])
+                        unique_matched.append(p)
+                if not unique_matched:
+                    unique_matched = [{"pid": f"{mid}_{is_home}", "name": f"Top-Stürmer ({t_full})", "goals": 3}]
+
+                for p in unique_matched[:2]:
                     g_cnt = p["goals"]
                     score = min(58 + min(g_cnt * 3, 28) + (8 if is_home else 0), 97)
                     quote = _estimate_scorer_quote(score, is_home)
