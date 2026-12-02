@@ -6,6 +6,7 @@ import requests
 import streamlit as st
 
 BASE_URL = "https://espn.com"
+HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
 
 LEAGUES = {
     "ger.1": "🇩🇪 Bundesliga",
@@ -30,6 +31,7 @@ LEAGUES = {
     "uefa.champions": "🇪🇺 Champions League",
     "uefa.europa": "🇪🇺 Europa League",
     "uefa.europa.conf": "🇪🇺 Conference League",
+    "all": "🌍 International",
 }
 
 OFFENSIVE_POS = ("F", "FW", "ST", "CF", "LW", "RW", "AM", "CAM", "M", "MF")
@@ -56,13 +58,10 @@ def _fetch_board(code):
     evs_out = []
     seen_local = set()
     now_de = datetime.now(ZoneInfo("Europe/Berlin"))
-    days = (
-        now_de.strftime("%Y%m%d"),
-        (now_de + timedelta(days=1)).strftime("%Y%m%d"),
-    )
+    days = tuple((now_de + timedelta(days=d)).strftime("%Y%m%d") for d in range(5))
     for d_str in days:
         try:
-            data = requests.get(f"{BASE_URL}/{code}/scoreboard?dates={d_str}", timeout=6).json()
+            data = requests.get(f"{BASE_URL}/{code}/scoreboard?dates={d_str}", headers=HEADERS, timeout=6).json()
             for ev in data.get("events", ()):
                 eid = ev.get("id")
                 if eid and eid not in seen_local:
@@ -99,7 +98,7 @@ def _fetch_team_squad(lc, team_id):
     if not team_id:
         return []
     try:
-        data = requests.get(f"{BASE_URL}/{lc}/teams/{team_id}/roster", timeout=6).json()
+        data = requests.get(f"{BASE_URL}/{lc}/teams/{team_id}/roster", headers=HEADERS, timeout=6).json()
         athletes = data.get("athletes", ())
         entries = []
         for ath in athletes:
@@ -110,6 +109,8 @@ def _fetch_team_squad(lc, team_id):
                 entries.append({"athlete": ath, "starter": False, "position": ath.get("position", {}), "stats": []})
         return entries
     except Exception:
+        return []
+
         return []
 def _analyze_upcoming_event(ev):
     comp = next(iter(ev.get("competitions", ())), {})
@@ -124,14 +125,14 @@ def _analyze_upcoming_event(ev):
         dt_de = dt_utc.astimezone(ZoneInfo("Europe/Berlin"))
         now_de = datetime.now(ZoneInfo("Europe/Berlin"))
         mins_to_ko = int((dt_de - now_de).total_seconds() // 60)
-        anpfiff_str = dt_de.strftime("%H:%M")
+        anpfiff_str = dt_de.strftime("%d.%m. %H:%M")
         datum_str = dt_de.strftime("%Y-%m-%d")
     except Exception:
         mins_to_ko = 999
         anpfiff_str = "--:--"
         datum_str = datetime.now(ZoneInfo("Europe/Berlin")).strftime("%Y-%m-%d")
 
-    if mins_to_ko < -5 or mins_to_ko > 2160:
+    if mins_to_ko < -5 or mins_to_ko > 7200:
         return []
 
     cs = tuple(comp.get("competitors", ()))
