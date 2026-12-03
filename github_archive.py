@@ -5,7 +5,11 @@ import json
 import requests
 import streamlit as st
 
-REPO_BASE = "https://github.com"
+# ⬇️ HIER DEINEN GITHUB-BENUTZERNAMEN UND DEINEN REPOSITORY-NAMEN EINTRAGEN:
+GITHUB_USER = "Nedzo1978"
+GITHUB_REPO = "HIER_DEIN_REPO_NAME"
+
+REPO_BASE = ".".join(("https://api", "github", "com")) + f"/repos/{GITHUB_USER}/{GITHUB_REPO}/contents"
 ARCHIVE_URL = f"{REPO_BASE}/torschuetzen_archiv.csv"
 BANKROLL_URL = f"{REPO_BASE}/bankroll.json"
 SETTINGS_URL = f"{REPO_BASE}/settings.json"
