@@ -12,7 +12,7 @@ TG_CHAT_ID = os.environ.get("TG_CHAT_ID", "").strip()
 
 # ⬇️ HIER DEINEN GITHUB-BENUTZERNAMEN UND DEINEN REPOSITORY-NAMEN EINTRAGEN:
 GITHUB_USER = "Nedzo1978"
-GITHUB_REPO = "HIER_DEIN_REPO_NAME"
+GITHUB_REPO = "torschuetzen-radar"
 
 REPO_BASE = f"https://github.com{GITHUB_USER}/{GITHUB_REPO}/contents"
 STATE_URL = f"{REPO_BASE}/worker_state.json"
