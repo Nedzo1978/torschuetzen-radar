@@ -10,7 +10,11 @@ GH_TOKEN = os.environ.get("GH_TOKEN", "").strip()
 TG_TOKEN = os.environ.get("TG_TOKEN", "").strip()
 TG_CHAT_ID = os.environ.get("TG_CHAT_ID", "").strip()
 
-REPO_BASE = "https://github.com"
+# ⬇️ HIER DEINEN GITHUB-BENUTZERNAMEN UND DEINEN REPOSITORY-NAMEN EINTRAGEN:
+GITHUB_USER = "Nedzo1978"
+GITHUB_REPO = "HIER_DEIN_REPO_NAME"
+
+REPO_BASE = f"https://github.com{GITHUB_USER}/{GITHUB_REPO}/contents"
 STATE_URL = f"{REPO_BASE}/worker_state.json"
 SETTINGS_URL = f"{REPO_BASE}/settings.json"
 ARCHIVE_URL = f"{REPO_BASE}/torschuetzen_archiv.csv"
@@ -68,8 +72,9 @@ def gh_put_json(url, obj, sha, msg):
 def send_telegram(msg):
     if TG_TOKEN and TG_CHAT_ID:
         try:
+            tg_url = ".".join(("https://api", "telegram", "org")) + f"/bot{TG_TOKEN}/sendMessage"
             requests.post(
-                f"https://telegram.org{TG_TOKEN}/sendMessage",
+                tg_url,
                 json={"chat_id": TG_CHAT_ID, "text": msg, "parse_mode": "HTML"},
                 timeout=5,
             )
