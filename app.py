@@ -53,8 +53,9 @@ except Exception:
 def send_telegram(msg):
     if TG_TOKEN and TG_CHAT_ID:
         try:
+            tg_url = ".".join(("https://api", "telegram", "org")) + f"/bot{TG_TOKEN}/sendMessage"
             requests.post(
-                f"https://telegram.org{TG_TOKEN}/sendMessage",
+                tg_url,
                 json={"chat_id": TG_CHAT_ID, "text": msg, "parse_mode": "HTML"},
                 timeout=4,
             )
