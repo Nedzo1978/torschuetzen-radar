@@ -7,7 +7,7 @@ import streamlit as st
 
 # ⬇️ HIER DEINEN GITHUB-BENUTZERNAMEN UND DEINEN REPOSITORY-NAMEN EINTRAGEN:
 GITHUB_USER = "Nedzo1978"
-GITHUB_REPO = "HIER_DEIN_REPO_NAME"
+GITHUB_REPO = "torschuetzen-radar"
 
 REPO_BASE = ".".join(("https://api", "github", "com")) + f"/repos/{GITHUB_USER}/{GITHUB_REPO}/contents"
 ARCHIVE_URL = f"{REPO_BASE}/torschuetzen_archiv.csv"
